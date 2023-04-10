@@ -27,14 +27,10 @@ We prepare directories to store the results of the analyses using the same struc
 
 In this section, we will generate the ATAC-seq peaks which correspond to regions of open chromatin, which will allow us to identify regulatory regions. 
 
-
-```
-mkdir ATAC-seq
-```
-
 Download ENCODE ATAC-seq metadata from EN-TEx donor 2. To obtain the ATAC-seq ENCODE data we need to generate ATAC-seq peaks we'll follow the same procedure described in [How to navigate the ENCODE portal](https://github.com/bborsari/epigenomics_uvic/wiki/3.1.-EN%E2%80%90TEx-ChIP%E2%80%90seq-data:-how-to-navigate-the-portal-and-run-the-chipnf-pipeline#21-how-to-navigate-the-encode-portal). And finally, we run:
 
 ```
+mkdir ATAC-seq
 cd ATAC-seq
 ../bin/download.metadata.sh "https://www.encodeproject.org/metadata/?replicates.library.biosample.donor.uuid=d370683e-81e7-473f-8475-7716d027849b&status=released&status=submitted&status=in+progress&assay_slims=DNA+accessibility&assay_title=ATAC-seq&biosample_ontology.term_name=sigmoid+colon&biosample_ontology.term_name=stomach&type=Experiment"
 ```
@@ -52,14 +48,15 @@ Inside epigenomics_uvic/ATAC-seq create the folders analyses data/bigBed.files t
 mkdir -p analyses data/bigBed.files
 ```
 
-Parse the metadata.tsv file to retrieve bigBed ATAC-seq data: 
+Parse the metadata.tsv file to retrieve bigBed ATAC-seq data,
+get the columns: File_accession, Biosample_term_name and Experiment_target:
 
 ```
 grep -F ATAC-seq metadata.tsv |\
 grep -F "bigBed_narrowPeak" |\
 grep -F "pseudoreplicated_peaks" |\
 grep -F "GRCh38" | \
-awk 'BEGIN{FS=OFS="\t"}{print , 1, 3}' |        #With awk we select columns: File_accession, Biosample_term_name and Experiment_target\
+awk 'BEGIN{FS=OFS="\t"}{print $1,$11,$23}' |\
 sort -k2,2 -k1,1r |\
 sort -k2,2 -u > analyses/bigBed.peaks.ids.txt 
 ```
@@ -77,7 +74,7 @@ With the ID we can download them from ENCODE portal by doing:
 ```
 cut -f1 analyses/bigBed.peaks.ids.txt |\
 while read filename; do
-  wget -P data/bigBed.files "https://www.encodeproject.org/files/$filename/@@download/$filename.bigBed"; \ 
+  wget -P data/bigBed.files "https://www.encodeproject.org/files/$filename/@@download/$filename.bigBed"
 done
 ```
 
@@ -94,12 +91,11 @@ for file_type in bigBed; do
   cat data/"$file_type".files/md5sum.txt |\
   while read filename original_md5sum; do
     md5sum data/"$file_type".files/"$filename"."$file_type" |\
-    awk -v filename="$filename" -v original_md5sum="$original_md5sum" 'BEGIN{FS=" "; OFS="\t"}{print filename, original_md5sum, }' 
-  done > tmp 
-  mv tmp data/"$file_type".files/md5sum.txt
+    awk -v filename="$filename" -v original_md5sum="$original_md5sum" 'BEGIN{FS=" "; OFS="\t"}{print filename, original_md5sum, $1}' 
+  done > data/"$file_type".files/md5sum.txt
 
   # make sure there are no files for which original and computed MD5 hashes differ
-  awk '!=' data/"$file_type".files/md5sum.txt
+  awk '$2 != $3' data/"$file_type".files/md5sum.txt
 
 done
 ```
@@ -107,7 +103,7 @@ done
 We can double-check the files to be sure are correct moving to the bigBed directory and doing
 
 ```
-cat md5sum.txt
+cat data/bigBed.files/md5sum.txt
 ```
 
 And we will obtain:
@@ -119,10 +115,6 @@ And we will obtain:
 
 Now we need the annotation files, which will need to be the same GENCODE annotation version used by ENCODE to analyse the data.
 
-```
-mkdir annotation
-```
-
 Annotation files needed (GENCODE annotation v24): 
 * gencode.v24.protein.coding.non.redundant.TSS.bed (list of promoters, [-2 kb, +2 Kb] from TSS, of protein-coding genes) 
 * gencode.v24.protein.coding.gene.body.bed 
@@ -130,6 +122,7 @@ Annotation files needed (GENCODE annotation v24):
 Instead of downloading them again as we did [here](https://github.com/bborsari/epigenomics_uvic/wiki/3.2.-EN%E2%80%90TEx-ChIP%E2%80%90seq-data:-downstream-analyses#21-which-gencode-version-do-i-need) we can make a copy from ChIP-seq/annotation and move to the folder ATAC-seq/annotation
 
 ```
+mkdir annotation
 cp /Users/scarbonell/Desktop/Epigenomics/epigenomics_uvic/ChIP-seq/annotation/{gencode.v24.protein.coding.non.redundant.TSS.bed,gencode.v24.protein.coding.gene.body.bed} /Users/scarbonell/Desktop/Epigenomics/epigenomics_uvic/ATAC-seq/annotation
 ```
 
@@ -152,12 +145,10 @@ Retrieve peaks of ATAC-seq at the promoter region in each tissue:
 
 ```
 mkdir analyses/peaks.analysis
-```
 
-```
 cut -f-2 analyses/bigBed.peaks.ids.txt |\
 while read filename tissue; do 
-  bedtools intersect -a data/bed.files/"$filename".bed -b annotation/gencode.v24.protein.coding.non.redundant.TSS.bed -u > analyses/peaks.analysis/promoters.with.peaks."$tissue".ATACseq.bed\
+  bedtools intersect -a data/bed.files/"$filename".bed -b annotation/gencode.v24.protein.coding.non.redundant.TSS.bed -u > analyses/peaks.analysis/promoters.with.peaks."$tissue".ATACseq.bed
 done
 ```
 
@@ -191,11 +182,11 @@ Sumariszing we have: **47871** ATAC-seq peaks in the promoter regions for **Sigm
 Combine the 2 bed files:
 
 ```
-cat annotation/gencode.v24.protein.coding.gene.body.bed annotation/gencode.v24.protein.coding.non.redundant.TSS.bed > gencode.v24.genes-promoters.bed
+cat annotation/gencode.v24.protein.coding.gene.body.bed annotation/gencode.v24.protein.coding.non.redundant.TSS.bed > annotation/gencode.v24.genes-promoters.bed
 
 cut -f-2 analyses/bigBed.peaks.ids.txt |\
    while read filename tissue; do
-     bedtools intersect -a data/bed.files/"$filename".bed -b annotation/gencode.v24.genes-promoters.bed -v > analyses/peaks.analysis/peaks.outside.genes."$tissue".ATACseq.bed\
+     bedtools intersect -a data/bed.files/"$filename".bed -b annotation/gencode.v24.genes-promoters.bed -v > analyses/peaks.analysis/peaks.outside.genes."$tissue".ATACseq.bed
 done
 ```
 
@@ -225,14 +216,13 @@ Move to folder epigenomics_uvic
 
 ```
 mkdir regulatory_elements
+cd regulatory_elements
 ```
 
 ## 2. Distal regulatory regions are usually found to be flanked by both H3K27ac and H3K4me1. From your starting catalogue of open regions in each tissue, select those that overlap peaks of H3K27ac AND H3K4me1 in the corresponding tissue. You will get a list of candidate distal regulatory elements for each tissue. How many are they? 
 
 ```
-mkdir analyses
-
-mkdir -p data/bigBed.files
+mkdir -p analyses data/bigBed.files
 ```
 
 We download the BigBed peak calling files (H3K27ac AND H3K4me1, bigBed narrow, pseudoreplicated peaks, assembly GRCh38, most recent file for each tissue)
@@ -250,7 +240,7 @@ sort -k2,2 -u > analyses/H3K27ac.bigBed.peaks.ids.txt
 
 cut -f1 analyses/H3K27ac.bigBed.peaks.ids.txt |\
 while read filename; do
-  wget -P data/bigBed.files "https://www.encodeproject.org/files/$filename/@@download/$filename.bigBed"\
+  wget -P data/bigBed.files "https://www.encodeproject.org/files/$filename/@@download/$filename.bigBed"
 done
 ```
 
@@ -268,7 +258,7 @@ sort -k2,2 -u > analyses/H3K4me1.bigBed.peaks.ids.txt
 
 cut -f1 analyses/H3K4me1.bigBed.peaks.ids.txt |\
 while read filename; do
-  wget -P data/bigBed.files "https://www.encodeproject.org/files/$filename/@@download/$filename.bigBed"\
+  wget -P data/bigBed.files "https://www.encodeproject.org/files/$filename/@@download/$filename.bigBed"
 done
 ```
 And with the following command, we get the bidBed peaks ids:
@@ -284,10 +274,12 @@ cat analyses/*.bigBed.peaks.ids.txt
 As we did before check their integrity by verifying their MD5 hash (digital fingerprint of the file)
 
 ```
-head -1 ../ChIP-seq/metadata.tsv | awk 'BEGIN{FS=OFS="\t"}{for (i=1;i<=NF;i++){print $i, i}}' ### MD5 is column 46
+head -1 ../ChIP-seq/metadata.tsv | awk 'BEGIN{FS=OFS="\t"}{for (i=1;i<=NF;i++){print $i, i}}'
 ```
 
-Check MD5 by doing:
+Check MD5 from column 46 of the metadata by doing:
+
+# PROBLEM analyses/"$file_type".*.txt does not exist
 
 ```
 for file_type in bigBed; do
@@ -300,8 +292,7 @@ for file_type in bigBed; do
   while read filename original_md5sum; do 
     md5sum data/"$file_type".files/"$filename"."$file_type" |
     awk -v filename="$filename" -v original_md5sum="$original_md5sum" 'BEGIN{FS=" "; OFS="\t"}{print filename, original_md5sum, $1}' 
-  done > tmp 
-  mv tmp data/"$file_type".files/md5sum.txt
+  done > data/"$file_type".files/md5sum.txt
 
   # make sure there are no files for which original and computed MD5 hashes differ
   awk '$2!=$3' data/"$file_type".files/md5sum.txt
@@ -385,12 +376,11 @@ sort -u analyses/peaks.analysis/regulatory.regions.peaks.sigmoid_colon.H3K27ac.b
 ### STOMACH
 
 ```
-sort -u analyses/peaks.analysis/regulatory.regions.peaks.stomach.H3K27ac.bed analyses/peaks.analysis/regulatory.regions.peaks.stomach.H3K4me1.bed > 
-analyses/peaks.analysis/regulatory.regions.peaks.stomach.bed 
+sort -u analyses/peaks.analysis/regulatory.regions.peaks.stomach.H3K27ac.bed analyses/peaks.analysis/regulatory.regions.peaks.stomach.H3K4me1.bed > analyses/peaks.analysis/regulatory.regions.peaks.stomach.bed 
 ```
 
 ```
-wc -l analyses/peaks.analysis/regulatory.regions.peaks.sigmoid_colon.bed | analyses/peaks.analysis/regulatory.regions.peaks.stomach.bed
+wc -l analyses/peaks.analysis/regulatory.regions.peaks.sigmoid_colon.bed analyses/peaks.analysis/regulatory.regions.peaks.stomach.bed
 ```
 we obtain: 
 
@@ -421,8 +411,7 @@ bedtools intersect -a ../ATAC-seq/analyses/peaks.analysis/peaks.outside.genes.si
 
 ```
 bedtools intersect -a ../ATAC-seq/analyses/peaks.analysis/peaks.outside.genes.stomach.ATACseq.bed -b analyses/peaks.analysis/regulatory.regions.peaks.stomach.bed -u > analyses/peaks.analysis/distal.regulatory.elements.stomach.bed
-```
-```
+
 wc -l analyses/peaks.analysis/distal.regulatory.elements.*.bed 
 ```
 
@@ -494,6 +483,8 @@ awk 'BEGIN{FS=OFS="\t"} $1=="chr1" {if ($6=="+"){start=$2} else {start=$3}; prin
 ## 5. Download or copy this python script inside the epigenomics_uvic/bin folder. Have a look at the help page of this script to understand how it works: python ../bin/get.distance.py -h 
 
 This script takes as input two distinct arguments: 1) --input corresponds to the file gene.starts.tsv (i.e. the file you generated in Task #4); 2) --start corresponds to the 5' coordinate of a regulatory element. Complete the python script so that for a given coordinate --start the script returns the closest gene, the start of the gene and the distance of the regulatory element.
+
+# SUGGESTION: instead of copying the script here, add it to your git repo and link to it.
 
 The script completed:
 
